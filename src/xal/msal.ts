@@ -6,8 +6,7 @@ import StreamingToken from '../tokens/streamingtoken';
 import {getSettings} from '../store/settingStore';
 import TokenStore from './tokenstore';
 
-// Same slow-network allowance as the XAL path; see xal/index.ts.
-const AUTH_REQUEST_TIMEOUT = 30000;
+const AUTH_REQUEST_TIMEOUT = 15000;
 
 class TokenRefreshError extends Error {
   public error: unknown;

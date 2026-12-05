@@ -1,5 +1,4 @@
 import Msal from './xal/msal';
-import {isNetworkError} from './xal';
 import TokenStore from './xal/tokenstore';
 import {debugFactory} from './utils/debug';
 import {clearStreamToken} from './store/streamTokenStore';
@@ -89,16 +88,6 @@ export default class MsalAuthentication {
       log.info('[getTokens()] Authentication token request failed:', error);
       clearStreamToken();
       clearWebToken();
-      if (isNetworkError(error)) {
-        // Timeout is not a rejected login. Keep tokens for a silent retry.
-        log.info('[getTokens()] Network failure, keeping login tokens');
-        this._authenticationFailed(
-          '网络请求超时，登录状态已保留，请重试：' +
-            (error?.message || String(error)),
-          false,
-        );
-        return;
-      }
       this._tokenStore.clear();
       this._authenticationFailed(
         '[MSAL getTokens()] Login failed, please try again:' +

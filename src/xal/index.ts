@@ -41,44 +41,9 @@ interface XalManagerModule {
 }
 
 const log = debugFactory('xal/index.js');
-// Xbox endpoints are often slow from mainland China. 15s produced constant
-// ECONNABORTED failures that were mistakenly treated as auth failures.
-const AUTH_REQUEST_TIMEOUT = 30000;
+const AUTH_REQUEST_TIMEOUT = 15000;
 
 const {XalManager} = NativeModules as {XalManager: XalManagerModule};
-
-/**
- * Distinguish a transport failure (timeout / DNS / connection reset) from a
- * real authentication rejection. Transport failures must never wipe the
- * saved login - otherwise a slow network forces a full re-login every time.
- */
-export function isNetworkError(error: any): boolean {
-  if (!error) {
-    return false;
-  }
-  const code = String(error.code || '');
-  const message = String(error.message || '');
-  if (
-    code === 'ECONNABORTED' ||
-    code === 'ETIMEDOUT' ||
-    code === 'ENOTFOUND' ||
-    code === 'ECONNRESET' ||
-    code === 'ERR_NETWORK'
-  ) {
-    return true;
-  }
-  if (/timeout of \d+\s*ms exceeded|Network Error|timeout/i.test(message)) {
-    return true;
-  }
-  // Axios transport errors carry no HTTP status, but so do plain Errors.
-  // Only treat it as transport when it actually looks like one.
-  return (
-    !error.response &&
-    !error.statuscode &&
-    (error.name === 'AxiosError' ||
-      /fetch|network|socket|connect/i.test(message))
-  );
-}
 
 export default class Xal {
   private _progress?: (stage: string) => void;
@@ -90,7 +55,6 @@ export default class Xal {
   private _xhomeToken?: StreamingToken;
   private _xcloudToken?: StreamingToken;
   private _deviceIdentity?: DeviceIdentity;
-  private _deviceToken?: DeviceToken;
 
   private readonly _app: AppConfig = {
     AppId: '000000004c20a908', //'000000004c12ae6f', // 0000000048183522 = working, but minecraft --<<< 000000004c12ae6f works, xbox app
@@ -104,9 +68,8 @@ export default class Xal {
   }
 
   /**
-   * Reuse the same Xbox device identity across launches and token refreshes.
-   * A fresh proof key / UUID on every start makes Xbox treat us as a new
-   * device, which is what caused repeated 400s and forced re-login.
+   * Keep the proof key + Id/SerialNumber stable across launches so Xbox keeps
+   * seeing the same device. This does not change any request order.
    */
   private resolveDeviceIdentity(): DeviceIdentity | undefined {
     const saved = getDeviceIdentity();
@@ -118,13 +81,9 @@ export default class Xal {
       return saved;
     }
 
-    // No saved identity (or it could not be restored): generate one and keep
-    // it for next time. init() creates the key pair, then we export it.
     XalManager.init && XalManager.init();
     const privateKeyPem = XalManager.getPrivateKeyPem?.();
     if (!privateKeyPem) {
-      // Native module too old to persist keys; fall back to the original
-      // per-launch behaviour rather than breaking authentication entirely.
       return undefined;
     }
     const identity: DeviceIdentity = {
@@ -138,44 +97,24 @@ export default class Xal {
     return identity;
   }
 
-  /**
-   * Register the device token. A 400 used to trigger up to 20 immediate
-   * retries - with a stable identity that burst is both unnecessary and a
-   * good way to get rate-limited by Xbox. Back off exponentially instead and
-   * cap the attempts.
-   */
   getDeviceTokenHack(retryCount = 0): Promise<DeviceToken> {
-    // Reuse the device token created for this sign-in session. Registering a
-    // new one on every step invalidates the SISU session we just obtained.
-    if (this._deviceToken?.isValid()) {
-      return Promise.resolve(this._deviceToken);
-    }
-    console.log('getDeviceTokenHack...', retryCount);
+    console.log('getDeviceTokenHack...');
     this._progress?.('Getting device authorization...');
     return new Promise<DeviceToken>((resolve, reject) => {
       this.getDeviceToken()
         .then(deviceToken => {
           console.log('getDeviceToken success:', deviceToken);
-          this._deviceToken = deviceToken;
           resolve(deviceToken);
         })
         .catch((error: any) => {
-          const isBadRequest =
-            error.statuscode === 400 || error.response?.status === 400;
-          const networkFailure = isNetworkError(error);
-          const retryable = isBadRequest || networkFailure;
-          // 30s timeout x 5 attempts is too long; cap transport retries.
-          const maxRetries = networkFailure ? 3 : 5;
-          if (retryable && retryCount < maxRetries) {
-            const delayMs = Math.min(500 * 2 ** retryCount, 8000);
-            console.log(
-              `device token get error (${networkFailure ? 'network' : 'http'}), retry ${retryCount + 1}/${maxRetries} in ${delayMs}ms`,
-            );
-            setTimeout(() => {
-              this.getDeviceTokenHack(retryCount + 1)
-                .then(resolve)
-                .catch(reject);
-            }, delayMs);
+          if (
+            (error.statuscode === 400 || error.response?.status === 400) &&
+            retryCount < 20
+          ) {
+            console.log('device token get error, retry...');
+            return this.getDeviceTokenHack(retryCount + 1)
+              .then(resolve)
+              .catch(reject);
           } else {
             console.log('getDeviceTokenHack failed:', error);
             reject(error);
@@ -386,7 +325,6 @@ export default class Xal {
 
       return true;
     } catch (e) {
-      log.error('[authenticateUserUsingCode] error:', e);
       return false;
     }
   }
@@ -592,33 +530,20 @@ export default class Xal {
     }
 
     try {
-      // Device registration is the step that can fail and retry. Do it before
-      // refreshing the user token: a Microsoft refresh token is single-use,
-      // so burning one on a failed run is what forced repeated re-logins.
-      const cachedDeviceToken = tokenStore.getDeviceToken();
-      if (cachedDeviceToken?.isValid() && !this._deviceToken?.isValid()) {
-        this._deviceToken = cachedDeviceToken;
-      }
-      const deviceToken = await this.getDeviceTokenHack();
-
       const userToken = await this.refreshUserToken(curUserToken);
-      // Persist the rotated refresh token right away. Any later failure must
-      // not leave the app holding a refresh token that was already consumed.
-      tokenStore.setUserToken(userToken);
-      tokenStore.setDeviceToken(deviceToken);
-      tokenStore.save();
-
+      const deviceToken = await this.getDeviceTokenHack();
       const sisuToken = await this.doSisuAuthorization(userToken, deviceToken);
+
+      tokenStore.setUserToken(userToken);
       tokenStore.setSisuToken(sisuToken);
       tokenStore.save();
 
       return {userToken, deviceToken, sisuToken};
     } catch (error: any) {
       log.error('[refreshTokens] err:', error);
-      // Keep the original Axios error (status / code / message) so callers can
-      // tell a network timeout from a genuine auth rejection. Stringifying it
-      // flattened those fields to "{}" and forced a needless re-login.
-      throw error;
+      throw new Error(
+        '[refreshTokens] Failed to refresh tokens: ' + JSON.stringify(error),
+      );
     }
   }
 
