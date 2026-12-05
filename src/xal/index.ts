@@ -41,9 +41,44 @@ interface XalManagerModule {
 }
 
 const log = debugFactory('xal/index.js');
-const AUTH_REQUEST_TIMEOUT = 15000;
+// Xbox endpoints are often slow from mainland China. 15s produced constant
+// ECONNABORTED failures that were mistakenly treated as auth failures.
+const AUTH_REQUEST_TIMEOUT = 30000;
 
 const {XalManager} = NativeModules as {XalManager: XalManagerModule};
+
+/**
+ * Distinguish a transport failure (timeout / DNS / connection reset) from a
+ * real authentication rejection. Transport failures must never wipe the
+ * saved login - otherwise a slow network forces a full re-login every time.
+ */
+export function isNetworkError(error: any): boolean {
+  if (!error) {
+    return false;
+  }
+  const code = String(error.code || '');
+  const message = String(error.message || '');
+  if (
+    code === 'ECONNABORTED' ||
+    code === 'ETIMEDOUT' ||
+    code === 'ENOTFOUND' ||
+    code === 'ECONNRESET' ||
+    code === 'ERR_NETWORK'
+  ) {
+    return true;
+  }
+  if (/timeout of \d+\s*ms exceeded|Network Error|timeout/i.test(message)) {
+    return true;
+  }
+  // Axios transport errors carry no HTTP status, but so do plain Errors.
+  // Only treat it as transport when it actually looks like one.
+  return (
+    !error.response &&
+    !error.statuscode &&
+    (error.name === 'AxiosError' ||
+      /fetch|network|socket|connect/i.test(message))
+  );
+}
 
 export default class Xal {
   private _progress?: (stage: string) => void;
@@ -127,11 +162,14 @@ export default class Xal {
         .catch((error: any) => {
           const isBadRequest =
             error.statuscode === 400 || error.response?.status === 400;
-          const maxRetries = 5;
-          if (isBadRequest && retryCount < maxRetries) {
+          const networkFailure = isNetworkError(error);
+          const retryable = isBadRequest || networkFailure;
+          // 30s timeout x 5 attempts is too long; cap transport retries.
+          const maxRetries = networkFailure ? 3 : 5;
+          if (retryable && retryCount < maxRetries) {
             const delayMs = Math.min(500 * 2 ** retryCount, 8000);
             console.log(
-              `device token get error, retry ${retryCount + 1}/${maxRetries} in ${delayMs}ms`,
+              `device token get error (${networkFailure ? 'network' : 'http'}), retry ${retryCount + 1}/${maxRetries} in ${delayMs}ms`,
             );
             setTimeout(() => {
               this.getDeviceTokenHack(retryCount + 1)
@@ -577,9 +615,10 @@ export default class Xal {
       return {userToken, deviceToken, sisuToken};
     } catch (error: any) {
       log.error('[refreshTokens] err:', error);
-      throw new Error(
-        '[refreshTokens] Failed to refresh tokens: ' + JSON.stringify(error),
-      );
+      // Keep the original Axios error (status / code / message) so callers can
+      // tell a network timeout from a genuine auth rejection. Stringifying it
+      // flattened those fields to "{}" and forced a needless re-login.
+      throw error;
     }
   }
 

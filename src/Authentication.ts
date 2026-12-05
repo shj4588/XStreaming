@@ -1,4 +1,4 @@
-import Xal from './xal';
+import Xal, {isNetworkError} from './xal';
 import TokenStore from './xal/tokenstore';
 import {debugFactory} from './utils/debug';
 import StreamingToken from './tokens/streamingtoken';
@@ -124,6 +124,24 @@ export default class Authentication {
       await this._authenticationCompleted(streamingTokens, freshWebToken);
     } catch (error: any) {
       log.error('[startSilentFlow()] Authentication failed:', error);
+
+      if (isNetworkError(error)) {
+        // A timeout / DNS failure is NOT a rejected login. Keep the stored
+        // user + device + sisu tokens; only drop derived stream/web tokens so
+        // the next launch retries silently instead of forcing a new sign-in.
+        log.warn('[startSilentFlow()] Network failure, keeping login tokens');
+        clearStreamToken();
+        clearWebToken();
+        this._authenticationFailed(
+          '网络请求超时，登录状态已保留，请重试：' +
+            (error?.message || String(error)),
+          false,
+        );
+        return;
+      }
+
+      // Genuine auth rejection (invalid_grant / 401 / state mismatch): the
+      // stored tokens can no longer be refreshed, so a new sign-in is needed.
       clearStreamToken();
       clearWebToken();
       this._tokenStore.clear();
