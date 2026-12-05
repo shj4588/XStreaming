@@ -7,6 +7,11 @@ import XstsToken from '../tokens/xststoken';
 import MsalToken from '../tokens/msaltoken';
 import StreamingToken from '../tokens/streamingtoken';
 import {getSettings} from '../store/settingStore';
+import {
+  getDeviceIdentity,
+  saveDeviceIdentity,
+  type DeviceIdentity,
+} from '../store/deviceIdentityStore';
 import {debugFactory} from '../utils/debug';
 import 'react-native-url-polyfill/auto';
 import TokenStore from './tokenstore';
@@ -25,6 +30,8 @@ interface AppConfig {
 
 interface XalManagerModule {
   init?: () => void;
+  getPrivateKeyPem?: () => string | null;
+  initFromPem?: (pem: string, x: string, y: string) => boolean;
   nextUUID: () => string;
   getKeyX: () => string;
   getKeyY: () => string;
@@ -47,6 +54,7 @@ export default class Xal {
   private _webToken?: XstsToken;
   private _xhomeToken?: StreamingToken;
   private _xcloudToken?: StreamingToken;
+  private _deviceIdentity?: DeviceIdentity;
 
   private readonly _app: AppConfig = {
     AppId: '000000004c20a908', //'000000004c12ae6f', // 0000000048183522 = working, but minecraft --<<< 000000004c12ae6f works, xbox app
@@ -56,11 +64,52 @@ export default class Xal {
 
   constructor(progress?: (stage: string) => void) {
     this._progress = progress;
-    XalManager.init && XalManager.init();
+    this._deviceIdentity = this.resolveDeviceIdentity();
   }
 
+  /**
+   * Reuse the same Xbox device identity across launches and token refreshes.
+   * A fresh proof key / UUID on every start makes Xbox treat us as a new
+   * device, which is what caused repeated 400s and forced re-login.
+   */
+  private resolveDeviceIdentity(): DeviceIdentity | undefined {
+    const saved = getDeviceIdentity();
+    if (
+      saved &&
+      XalManager.initFromPem &&
+      XalManager.initFromPem(saved.privateKeyPem, saved.keyX, saved.keyY)
+    ) {
+      return saved;
+    }
+
+    // No saved identity (or it could not be restored): generate one and keep
+    // it for next time. init() creates the key pair, then we export it.
+    XalManager.init && XalManager.init();
+    const privateKeyPem = XalManager.getPrivateKeyPem?.();
+    if (!privateKeyPem) {
+      // Native module too old to persist keys; fall back to the original
+      // per-launch behaviour rather than breaking authentication entirely.
+      return undefined;
+    }
+    const identity: DeviceIdentity = {
+      privateKeyPem,
+      keyX: XalManager.getKeyX(),
+      keyY: XalManager.getKeyY(),
+      id: `{${XalManager.nextUUID()}}`,
+      serialNumber: `{${XalManager.nextUUID()}}`,
+    };
+    saveDeviceIdentity(identity);
+    return identity;
+  }
+
+  /**
+   * Register the device token. A 400 used to trigger up to 20 immediate
+   * retries - with a stable identity that burst is both unnecessary and a
+   * good way to get rate-limited by Xbox. Back off exponentially instead and
+   * cap the attempts.
+   */
   getDeviceTokenHack(retryCount = 0): Promise<DeviceToken> {
-    console.log('getDeviceTokenHack...');
+    console.log('getDeviceTokenHack...', retryCount);
     this._progress?.('Getting device authorization...');
     return new Promise<DeviceToken>((resolve, reject) => {
       this.getDeviceToken()
@@ -69,14 +118,19 @@ export default class Xal {
           resolve(deviceToken);
         })
         .catch((error: any) => {
-          if (
-            (error.statuscode === 400 || error.response?.status === 400) &&
-            retryCount < 20
-          ) {
-            console.log('device token get error, retry...');
-            return this.getDeviceTokenHack(retryCount + 1)
-              .then(resolve)
-              .catch(reject);
+          const isBadRequest =
+            error.statuscode === 400 || error.response?.status === 400;
+          const maxRetries = 5;
+          if (isBadRequest && retryCount < maxRetries) {
+            const delayMs = Math.min(500 * 2 ** retryCount, 8000);
+            console.log(
+              `device token get error, retry ${retryCount + 1}/${maxRetries} in ${delayMs}ms`,
+            );
+            setTimeout(() => {
+              this.getDeviceTokenHack(retryCount + 1)
+                .then(resolve)
+                .catch(reject);
+            }, delayMs);
           } else {
             console.log('getDeviceTokenHack failed:', error);
             reject(error);
@@ -90,9 +144,10 @@ export default class Xal {
       const payload = {
         Properties: {
           AuthMethod: 'ProofOfPossession',
-          Id: `{${XalManager.nextUUID()}}`,
+          Id: this._deviceIdentity?.id ?? `{${XalManager.nextUUID()}}`,
           DeviceType: 'Android',
-          SerialNumber: `{${XalManager.nextUUID()}}`,
+          SerialNumber:
+            this._deviceIdentity?.serialNumber ?? `{${XalManager.nextUUID()}}`,
           Version: '15.0',
           ProofKey: {
             use: 'sig',
@@ -492,11 +547,19 @@ export default class Xal {
 
     try {
       const userToken = await this.refreshUserToken(curUserToken);
-      const deviceToken = await this.getDeviceTokenHack();
+      // The device token is valid for a long time; reuse it instead of
+      // registering a new device on every refresh. Combined with the stable
+      // proof key / UUID this keeps Xbox seeing the same device.
+      const cachedDeviceToken = tokenStore.getDeviceToken();
+      const deviceToken =
+        cachedDeviceToken && cachedDeviceToken.isValid()
+          ? cachedDeviceToken
+          : await this.getDeviceTokenHack();
       const sisuToken = await this.doSisuAuthorization(userToken, deviceToken);
 
       tokenStore.setUserToken(userToken);
       tokenStore.setSisuToken(sisuToken);
+      tokenStore.setDeviceToken(deviceToken);
       tokenStore.save();
 
       return {userToken, deviceToken, sisuToken};

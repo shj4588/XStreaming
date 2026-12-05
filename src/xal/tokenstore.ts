@@ -1,4 +1,5 @@
 import {storage} from '../store/mmkv';
+import DeviceToken, {DeviceTokenData} from '../tokens/devicetoken';
 import SisuToken, {SisuTokenData} from '../tokens/sisutoken';
 import UserToken, {UserTokenData} from '../tokens/usertoken';
 
@@ -9,12 +10,14 @@ export type AuthenticationMethod = 'xal' | 'msal' | 'none';
 export type TokenStoreData = {
   userToken?: UserTokenData;
   sisuToken?: SisuTokenData;
+  deviceToken?: DeviceTokenData;
   tokenUpdateTime?: number;
 };
 
 export default class TokenStore {
   private _userToken?: UserToken;
   private _sisuToken?: SisuToken;
+  private _deviceToken?: DeviceToken;
   private _tokenUpdateTime = 0;
 
   load(): boolean {
@@ -41,6 +44,10 @@ export default class TokenStore {
       this._sisuToken = new SisuToken(jsonData.sisuToken);
     }
 
+    if (jsonData.deviceToken) {
+      this._deviceToken = new DeviceToken(jsonData.deviceToken);
+    }
+
     this._tokenUpdateTime = jsonData.tokenUpdateTime ?? 0;
 
     return true;
@@ -50,6 +57,7 @@ export default class TokenStore {
     return {
       userToken: this._userToken?.data,
       sisuToken: this._sisuToken?.data,
+      deviceToken: this._deviceToken?.data,
       tokenUpdateTime: this._tokenUpdateTime,
     };
   }
@@ -58,12 +66,14 @@ export default class TokenStore {
     const normalizedData = {
       userToken: data?.userToken,
       sisuToken: data?.sisuToken,
+      deviceToken: data?.deviceToken,
       tokenUpdateTime: data?.tokenUpdateTime ?? 0,
     };
 
     storage.set(STORE_KEY, JSON.stringify(normalizedData));
     this._userToken = undefined;
     this._sisuToken = undefined;
+    this._deviceToken = undefined;
     this._tokenUpdateTime = 0;
     this.loadJson(JSON.stringify(normalizedData));
   }
@@ -91,6 +101,14 @@ export default class TokenStore {
     return this._sisuToken;
   }
 
+  setDeviceToken(deviceToken: DeviceToken): void {
+    this._deviceToken = new DeviceToken(deviceToken.data);
+  }
+
+  getDeviceToken(): DeviceToken | undefined {
+    return this._deviceToken;
+  }
+
   getTokenUpdateTime(): number {
     return this._tokenUpdateTime;
   }
@@ -99,6 +117,7 @@ export default class TokenStore {
     const data = JSON.stringify({
       userToken: this._userToken?.data,
       sisuToken: this._sisuToken?.data,
+      deviceToken: this._deviceToken?.data,
       tokenUpdateTime: Date.now(),
     });
 
@@ -114,12 +133,14 @@ export default class TokenStore {
 
     this._userToken = undefined;
     this._sisuToken = undefined;
+    this._deviceToken = undefined;
   }
 
   clearTokenUpdateTime(): void {
     const data = JSON.stringify({
       userToken: this._userToken?.data,
       sisuToken: this._sisuToken?.data,
+      deviceToken: this._deviceToken?.data,
       tokenUpdateTime: 0,
     });
 
