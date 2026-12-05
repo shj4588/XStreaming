@@ -96,9 +96,14 @@ export default class Authentication {
         return;
       }
 
+      // A fresh sign-in only stores the user token; the SISU token is created
+      // by refreshTokens(). Checking only the 23h timestamp used to skip that
+      // step after login, every downstream token request then failed with
+      // "Sisu token is missing" and wiped the store -> sign in again.
       const shouldRefresh =
         Date.now() - this._tokenStore.getTokenUpdateTime() >=
-        23 * 60 * 60 * 1000;
+          23 * 60 * 60 * 1000 ||
+        !this._tokenStore.hasValidAuthTokens();
 
       if (shouldRefresh) {
         this._authenticationProgress?.('Refreshing login credentials...');

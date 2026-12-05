@@ -55,6 +55,7 @@ export default class Xal {
   private _xhomeToken?: StreamingToken;
   private _xcloudToken?: StreamingToken;
   private _deviceIdentity?: DeviceIdentity;
+  private _deviceToken?: DeviceToken;
 
   private readonly _app: AppConfig = {
     AppId: '000000004c20a908', //'000000004c12ae6f', // 0000000048183522 = working, but minecraft --<<< 000000004c12ae6f works, xbox app
@@ -109,12 +110,18 @@ export default class Xal {
    * cap the attempts.
    */
   getDeviceTokenHack(retryCount = 0): Promise<DeviceToken> {
+    // Reuse the device token created for this sign-in session. Registering a
+    // new one on every step invalidates the SISU session we just obtained.
+    if (this._deviceToken?.isValid()) {
+      return Promise.resolve(this._deviceToken);
+    }
     console.log('getDeviceTokenHack...', retryCount);
     this._progress?.('Getting device authorization...');
     return new Promise<DeviceToken>((resolve, reject) => {
       this.getDeviceToken()
         .then(deviceToken => {
           console.log('getDeviceToken success:', deviceToken);
+          this._deviceToken = deviceToken;
           resolve(deviceToken);
         })
         .catch((error: any) => {
@@ -341,6 +348,7 @@ export default class Xal {
 
       return true;
     } catch (e) {
+      log.error('[authenticateUserUsingCode] error:', e);
       return false;
     }
   }
@@ -546,20 +554,24 @@ export default class Xal {
     }
 
     try {
-      const userToken = await this.refreshUserToken(curUserToken);
-      // The device token is valid for a long time; reuse it instead of
-      // registering a new device on every refresh. Combined with the stable
-      // proof key / UUID this keeps Xbox seeing the same device.
+      // Device registration is the step that can fail and retry. Do it before
+      // refreshing the user token: a Microsoft refresh token is single-use,
+      // so burning one on a failed run is what forced repeated re-logins.
       const cachedDeviceToken = tokenStore.getDeviceToken();
-      const deviceToken =
-        cachedDeviceToken && cachedDeviceToken.isValid()
-          ? cachedDeviceToken
-          : await this.getDeviceTokenHack();
-      const sisuToken = await this.doSisuAuthorization(userToken, deviceToken);
+      if (cachedDeviceToken?.isValid() && !this._deviceToken?.isValid()) {
+        this._deviceToken = cachedDeviceToken;
+      }
+      const deviceToken = await this.getDeviceTokenHack();
 
+      const userToken = await this.refreshUserToken(curUserToken);
+      // Persist the rotated refresh token right away. Any later failure must
+      // not leave the app holding a refresh token that was already consumed.
       tokenStore.setUserToken(userToken);
-      tokenStore.setSisuToken(sisuToken);
       tokenStore.setDeviceToken(deviceToken);
+      tokenStore.save();
+
+      const sisuToken = await this.doSisuAuthorization(userToken, deviceToken);
+      tokenStore.setSisuToken(sisuToken);
       tokenStore.save();
 
       return {userToken, deviceToken, sisuToken};
