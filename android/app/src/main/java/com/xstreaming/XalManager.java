@@ -13,15 +13,12 @@ import com.facebook.react.bridge.Callback;
 
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.security.KeyFactory;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
-import java.security.PrivateKey;
 import java.security.Signature;
 import java.security.interfaces.ECPrivateKey;
 import java.security.interfaces.ECPublicKey;
 import java.security.spec.ECGenParameterSpec;
-import java.security.spec.PKCS8EncodedKeySpec;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
@@ -78,10 +75,6 @@ public class XalManager extends ReactContextBaseJavaModule {
 
     private ECPublicKey publicKey;
     private ECPrivateKey privateKey;
-    // Set only when initFromPem() restored an older key; getKeyX/getKeyY then
-    // return these saved values instead of reading from publicKey.
-    private String restoredKeyX;
-    private String restoredKeyY;
 
     XalManager(ReactApplicationContext context) {
         super(context);
@@ -92,12 +85,6 @@ public class XalManager extends ReactContextBaseJavaModule {
         return "XalManager";
     }
 
-    /**
-     * Generate a fresh EC key pair. Kept for the very first launch when no
-     * persisted key exists. JS then stores getPrivateKeyPem() in MMKV and calls
-     * initFromPem() on every subsequent launch so the device identity stays
-     * stable (Xbox treats a new proof key as a new device).
-     */
     @ReactMethod(isBlockingSynchronousMethod=true)
     public void init() {
         KeyPair ecdsa256KeyPair = createKeyPair();
@@ -106,46 +93,6 @@ public class XalManager extends ReactContextBaseJavaModule {
 
         this.publicKey = publicKey;
         this.privateKey = privateKey;
-        this.restoredKeyX = null;
-        this.restoredKeyY = null;
-    }
-
-    /** Export the current private key as a PKCS#8 PEM (base64 body). */
-    @ReactMethod(isBlockingSynchronousMethod=true)
-    public String getPrivateKeyPem() {
-        if (this.privateKey == null) {
-            return null;
-        }
-        return Base64.getEncoder().encodeToString(this.privateKey.getEncoded());
-    }
-
-    /**
-     * Restore a previously generated key pair from its PKCS#8 PEM plus the
-     * public coordinates recorded when it was created. Only the private key is
-     * needed for signing; x/y are kept verbatim so the ProofKey stays identical
-     * to the one Xbox saw originally (deriving the public point here would
-     * require EC scalar multiplication, which the platform does not expose).
-     *
-     * @return true when the key was restored successfully.
-     */
-    @ReactMethod(isBlockingSynchronousMethod=true)
-    public boolean initFromPem(String pem, String keyX, String keyY) {
-        try {
-            byte[] der = Base64.getDecoder().decode(pem);
-            PrivateKey key = KeyFactory.getInstance("EC")
-                    .generatePrivate(new PKCS8EncodedKeySpec(der));
-            if (!(key instanceof ECPrivateKey)) {
-                return false;
-            }
-            this.privateKey = (ECPrivateKey) key;
-            this.restoredKeyX = keyX;
-            this.restoredKeyY = keyY;
-            this.publicKey = null;
-            return true;
-        } catch (Exception e) {
-            Log.e("XalManager", "initFromPem failed", e);
-            return false;
-        }
     }
 
     @ReactMethod(isBlockingSynchronousMethod=true)
@@ -155,17 +102,11 @@ public class XalManager extends ReactContextBaseJavaModule {
 
     @ReactMethod(isBlockingSynchronousMethod=true)
     public String getKeyX() {
-        if (this.restoredKeyX != null) {
-            return this.restoredKeyX;
-        }
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bigIntegerToByteArray(this.publicKey.getW().getAffineX()));
     }
 
     @ReactMethod(isBlockingSynchronousMethod=true)
     public String getKeyY() {
-        if (this.restoredKeyY != null) {
-            return this.restoredKeyY;
-        }
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bigIntegerToByteArray(this.publicKey.getW().getAffineY()));
     }
 

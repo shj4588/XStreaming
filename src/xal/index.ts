@@ -7,11 +7,6 @@ import XstsToken from '../tokens/xststoken';
 import MsalToken from '../tokens/msaltoken';
 import StreamingToken from '../tokens/streamingtoken';
 import {getSettings} from '../store/settingStore';
-import {
-  getDeviceIdentity,
-  saveDeviceIdentity,
-  type DeviceIdentity,
-} from '../store/deviceIdentityStore';
 import {debugFactory} from '../utils/debug';
 import 'react-native-url-polyfill/auto';
 import TokenStore from './tokenstore';
@@ -30,8 +25,6 @@ interface AppConfig {
 
 interface XalManagerModule {
   init?: () => void;
-  getPrivateKeyPem?: () => string | null;
-  initFromPem?: (pem: string, x: string, y: string) => boolean;
   nextUUID: () => string;
   getKeyX: () => string;
   getKeyY: () => string;
@@ -54,7 +47,6 @@ export default class Xal {
   private _webToken?: XstsToken;
   private _xhomeToken?: StreamingToken;
   private _xcloudToken?: StreamingToken;
-  private _deviceIdentity?: DeviceIdentity;
 
   private readonly _app: AppConfig = {
     AppId: '000000004c20a908', //'000000004c12ae6f', // 0000000048183522 = working, but minecraft --<<< 000000004c12ae6f works, xbox app
@@ -64,37 +56,7 @@ export default class Xal {
 
   constructor(progress?: (stage: string) => void) {
     this._progress = progress;
-    this._deviceIdentity = this.resolveDeviceIdentity();
-  }
-
-  /**
-   * Keep the proof key + Id/SerialNumber stable across launches so Xbox keeps
-   * seeing the same device. This does not change any request order.
-   */
-  private resolveDeviceIdentity(): DeviceIdentity | undefined {
-    const saved = getDeviceIdentity();
-    if (
-      saved &&
-      XalManager.initFromPem &&
-      XalManager.initFromPem(saved.privateKeyPem, saved.keyX, saved.keyY)
-    ) {
-      return saved;
-    }
-
     XalManager.init && XalManager.init();
-    const privateKeyPem = XalManager.getPrivateKeyPem?.();
-    if (!privateKeyPem) {
-      return undefined;
-    }
-    const identity: DeviceIdentity = {
-      privateKeyPem,
-      keyX: XalManager.getKeyX(),
-      keyY: XalManager.getKeyY(),
-      id: `{${XalManager.nextUUID()}}`,
-      serialNumber: `{${XalManager.nextUUID()}}`,
-    };
-    saveDeviceIdentity(identity);
-    return identity;
   }
 
   getDeviceTokenHack(retryCount = 0): Promise<DeviceToken> {
@@ -128,10 +90,9 @@ export default class Xal {
       const payload = {
         Properties: {
           AuthMethod: 'ProofOfPossession',
-          Id: this._deviceIdentity?.id ?? `{${XalManager.nextUUID()}}`,
+          Id: `{${XalManager.nextUUID()}}`,
           DeviceType: 'Android',
-          SerialNumber:
-            this._deviceIdentity?.serialNumber ?? `{${XalManager.nextUUID()}}`,
+          SerialNumber: `{${XalManager.nextUUID()}}`,
           Version: '15.0',
           ProofKey: {
             use: 'sig',
