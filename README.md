@@ -27,13 +27,13 @@ The latest upstream version includes a basic **30 FPS frame-generation input mod
 - **Alternate-frame drop**: the ImageReader callback in `RTCFrameGenVideoView` drops every second stream frame, feeding LSFG only clean 30fps real frames.
 - **Timestamp sync**: `videoFps=30` steps synthetic timestamps at 33.33ms, so the C++ pacing loop computes cadence from a 30fps input.
 - **Anti-artifact gate off**: the anti-artifact luma-delta threshold was tuned for the 60fps duplicate stream (near-zero delta between adjacent frames). Real frames 33ms apart trip that threshold and suppress **every** generated frame (HUD shows `60+0`). The gate is disabled automatically in 30fps mode.
-- **Manual toggle**: the default 60 FPS keeps upstream behavior untouched; enable this only via `Settings → Display → Frame Generation Input FPS → 30 FPS`.
+- **Manual toggle**: the default 60 FPS keeps upstream behavior untouched. Frame generation can be set to 30 FPS via `Settings → Display → Frame Generation Input FPS → 30 FPS`, or switched off / 30 / 60 from the in-stream quick menu.
 
 ### In-stream quick toggles
 
 Long-press the Menu button (or tap the floating menu icon) during a stream to switch **live, without reconnecting**:
 
-- 🎞️ **Frame-gen input FPS**: flip 60 / 30 FPS; shares the same setting as the settings page.
+- 🎞️ **Frame generation**: cycles **off → 30 FPS → 60 FPS → off**; shares the same settings as the settings page. Switching renderer for "off" does not reconnect the stream.
 - The performance-panel toggle now persists, so it stays visible on the next stream entry.
 - In native portrait mode, the Back button (or tapping the loading spinner) now opens the quick settings too; use "Disconnect" in the menu to leave the stream.
 
