@@ -327,6 +327,7 @@ export function NativeStreamScreenBase({
   const handleExitRef = React.useRef<(off?: boolean) => void | Promise<void>>(
     () => {},
   );
+  const openOptionsModalRef = React.useRef<() => void>(() => {});
 
   // webrtc
   const [webrtcClient, setWebrtcClient] = React.useState<any>(undefined);
@@ -3195,7 +3196,6 @@ export function NativeStreamScreenBase({
       sessionLimitSeconds: sessionLimitSecondsRef.current,
       sessionPlaytimeLabel: t('Session Playtime'),
       minLeftLabel: t('{{min}} min left', {min: 999}).replace('999', '%d'),
-      keepOpenFrameGen: true,
     });
     optionsDialogOpenRef.current = false;
 
@@ -3204,13 +3204,7 @@ export function NativeStreamScreenBase({
       return;
     }
 
-    // The frame-generation item stays open so the mode can be cycled
-    // repeatedly: keep showModal true and let the settings change below
-    // re-run the open effect with the updated label/active state.
-    const keepMenuOpen = result.id === 'toggleStreamInputFps';
-    if (!keepMenuOpen) {
-      handleCloseModal();
-    }
+    handleCloseModal();
 
     switch (result.id) {
       case 'togglePerformance': {
@@ -3240,8 +3234,6 @@ export function NativeStreamScreenBase({
               : undefined;
           if (dllImported === false) {
             ToastAndroid.show(t('LosslessDllNotImported'), ToastAndroid.LONG);
-            NativeInputDialog?.dismiss?.();
-            handleCloseModal();
             break;
           }
         }
@@ -3258,6 +3250,9 @@ export function NativeStreamScreenBase({
           }`,
           ToastAndroid.SHORT,
         );
+        // The native dialog always closes on selection. Re-open it with the
+        // updated label so the mode can be cycled without re-opening manually.
+        setTimeout(() => openOptionsModalRef.current?.(), 80);
         break;
       }
       case 'toggleVirtualGamepad':
@@ -3372,6 +3367,7 @@ export function NativeStreamScreenBase({
     isRecording,
     t,
   ]);
+  openOptionsModalRef.current = openOptionsModal;
 
   React.useEffect(() => {
     if (showModal) {
