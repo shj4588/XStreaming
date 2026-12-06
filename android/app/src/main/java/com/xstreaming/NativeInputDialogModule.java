@@ -235,6 +235,10 @@ public class NativeInputDialogModule extends ReactContextBaseJavaModule {
             final int sessionLimitSeconds = getInt(options, "sessionLimitSeconds", 0);
             String playtimeLabel = getString(options, "sessionPlaytimeLabel", "");
             final String minLeftLabel = getString(options, "minLeftLabel", "%d min left");
+            // Some quick toggles (frame generation) are cycled repeatedly.
+            // Keep the native dialog alive for that item so JS can re-render
+            // it in place instead of flashing a close/reopen animation.
+            final boolean keepFrameGenOpen = getBoolean(options, "keepOpenFrameGen", false);
 
             if (sessionStartTime <= 0 && headerPlaytime != null) {
                 long parsedSec = parseElapsedSeconds(headerPlaytime);
@@ -586,8 +590,10 @@ public class NativeInputDialogModule extends ReactContextBaseJavaModule {
                 for (OptionItem it : tools) {
                     View view = createCompactItemView(activity, it, false, () -> {
                         resolveCurrentOption("select", it.originalIndex, it.id);
-                        if (currentDialog != null && currentDialog.isShowing()) {
-                            currentDialog.dismiss();
+                        if (!keepFrameGenOpen || !"toggleStreamInputFps".equals(it.id)) {
+                            if (currentDialog != null && currentDialog.isShowing()) {
+                                currentDialog.dismiss();
+                            }
                         }
                     });
                     leftViews.add(view);
@@ -606,8 +612,10 @@ public class NativeInputDialogModule extends ReactContextBaseJavaModule {
                 for (OptionItem it : controllers) {
                     View view = createCompactItemView(activity, it, false, () -> {
                         resolveCurrentOption("select", it.originalIndex, it.id);
-                        if (currentDialog != null && currentDialog.isShowing()) {
-                            currentDialog.dismiss();
+                        if (!keepFrameGenOpen || !"toggleStreamInputFps".equals(it.id)) {
+                            if (currentDialog != null && currentDialog.isShowing()) {
+                                currentDialog.dismiss();
+                            }
                         }
                     });
                     rightViews.add(view);
@@ -626,8 +634,10 @@ public class NativeInputDialogModule extends ReactContextBaseJavaModule {
                 for (OptionItem it : generals) {
                     View view = createCompactItemView(activity, it, false, () -> {
                         resolveCurrentOption("select", it.originalIndex, it.id);
-                        if (currentDialog != null && currentDialog.isShowing()) {
-                            currentDialog.dismiss();
+                        if (!keepFrameGenOpen || !"toggleStreamInputFps".equals(it.id)) {
+                            if (currentDialog != null && currentDialog.isShowing()) {
+                                currentDialog.dismiss();
+                            }
                         }
                     });
                     rightViews.add(view);
@@ -646,8 +656,10 @@ public class NativeInputDialogModule extends ReactContextBaseJavaModule {
                 for (OptionItem it : sessions) {
                     View view = createCompactItemView(activity, it, false, () -> {
                         resolveCurrentOption("select", it.originalIndex, it.id);
-                        if (currentDialog != null && currentDialog.isShowing()) {
-                            currentDialog.dismiss();
+                        if (!keepFrameGenOpen || !"toggleStreamInputFps".equals(it.id)) {
+                            if (currentDialog != null && currentDialog.isShowing()) {
+                                currentDialog.dismiss();
+                            }
                         }
                     });
                     rightViews.add(view);
@@ -664,8 +676,10 @@ public class NativeInputDialogModule extends ReactContextBaseJavaModule {
                 for (OptionItem it : dangers) {
                     View view = createCompactItemView(activity, it, true, () -> {
                         resolveCurrentOption("select", it.originalIndex, it.id);
-                        if (currentDialog != null && currentDialog.isShowing()) {
-                            currentDialog.dismiss();
+                        if (!keepFrameGenOpen || !"toggleStreamInputFps".equals(it.id)) {
+                            if (currentDialog != null && currentDialog.isShowing()) {
+                                currentDialog.dismiss();
+                            }
                         }
                     });
                     rightViews.add(view);

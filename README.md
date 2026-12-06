@@ -33,7 +33,7 @@ The latest upstream version includes a basic **30 FPS frame-generation input mod
 
 Long-press the Menu button (or tap the floating menu icon) during a stream to switch **live, without reconnecting**:
 
-- 🎞️ **Frame generation**: cycles **off → 30 FPS → 60 FPS → off**; shares the same settings as the settings page. Switching renderer for "off" does not reconnect the stream.
+- 🎞️ **Frame generation**: cycles **off → 30 FPS → 60 FPS → off**; the quick menu stays open so you can keep tapping to switch. Shares the same settings as the settings page; switching renderer for "off" does not reconnect the stream.
 - The performance-panel toggle now persists, so it stays visible on the next stream entry.
 - In native portrait mode, the Back button (or tapping the loading spinner) now opens the quick settings too; use "Disconnect" in the menu to leave the stream.
 

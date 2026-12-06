@@ -3195,6 +3195,7 @@ export function NativeStreamScreenBase({
       sessionLimitSeconds: sessionLimitSecondsRef.current,
       sessionPlaytimeLabel: t('Session Playtime'),
       minLeftLabel: t('{{min}} min left', {min: 999}).replace('999', '%d'),
+      keepOpenFrameGen: true,
     });
     optionsDialogOpenRef.current = false;
 
@@ -3203,7 +3204,13 @@ export function NativeStreamScreenBase({
       return;
     }
 
-    handleCloseModal();
+    // The frame-generation item stays open so the mode can be cycled
+    // repeatedly: keep showModal true and let the settings change below
+    // re-run the open effect with the updated label/active state.
+    const keepMenuOpen = result.id === 'toggleStreamInputFps';
+    if (!keepMenuOpen) {
+      handleCloseModal();
+    }
 
     switch (result.id) {
       case 'togglePerformance': {
@@ -3233,6 +3240,8 @@ export function NativeStreamScreenBase({
               : undefined;
           if (dllImported === false) {
             ToastAndroid.show(t('LosslessDllNotImported'), ToastAndroid.LONG);
+            NativeInputDialog?.dismiss?.();
+            handleCloseModal();
             break;
           }
         }
